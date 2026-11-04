@@ -1,0 +1,172 @@
+/*
+  MODO ESCURO (funcionalidade opcional 2026.2)
+
+  Ativado pela classe .dark no <html> (ver hooks/useTema.js e o botão no Navbar).
+  Em vez de espalhar variantes "dark:" por todas as páginas da versão 2026.1,
+  este arquivo redefine, no tema escuro, as cores que essas páginas já usam.
+  Assim o visual claro original continua exatamente igual.
+
+  As regras ficam na camada "utilities" do Tailwind e usam :where(.dark) para
+  ter a mesma especificidade das classes originais: estados como hover: e
+  focus: continuam funcionando normalmente.
+
+  Todas as combinações de texto e fundo têm contraste mínimo de 4,5:1 (WCAG AA).
+  O PDF é sempre gerado no tema claro (ver gerarPDF em Pages/Comparativo.jsx).
+*/
+
+:root.dark {
+  color-scheme: dark;
+  /* Gráfico de ponto de equilíbrio */
+  --grafico-texto: #f1f5f9;
+  --grafico-eixo: #cbd5e1;
+  --grafico-grade: #2d4157;
+  --grafico-pf: #60a5fa;
+  --grafico-pj: #ff8a73;
+  --grafico-faixa: #4ade80;
+  /* Barra do INSS no gráfico comparativo */
+  --cor-inss: #94a3b8;
+}
+
+:root.dark body {
+  background-color: #0f1b29;
+  color: #f1f5f9;
+}
+
+:root.dark :focus-visible {
+  outline-color: #ff8a73;
+}
+
+@layer utilities {
+  /* Fundos da página */
+  :where(.dark) .bg-naf-light,
+  :where(.dark) .bg-\[\#EFEFEF\] {
+    background-color: #0f1b29;
+  }
+
+  /* Cartões e superfícies */
+  :where(.dark) .bg-white,
+  :where(.dark) .bg-\[\#ffffff\] {
+    background-color: #18293c;
+  }
+
+  /* Áreas destacadas dentro dos cartões */
+  :where(.dark) .bg-gray-50,
+  :where(.dark) .bg-gray-100,
+  :where(.dark) .bg-\[\#f3f4f6\],
+  :where(.dark) .bg-naf-light\/50,
+  :where(.dark) .bg-gray-50\/80 {
+    background-color: #1e3247;
+  }
+
+  /* Textos principais */
+  :where(.dark) .text-naf-blue,
+  :where(.dark) .text-\[\#132436\],
+  :where(.dark) .text-\[\#1f2937\] {
+    color: #f1f5f9;
+  }
+
+  /* Textos de apoio */
+  :where(.dark) .text-gray-700,
+  :where(.dark) .text-\[\#374151\] {
+    color: #e2e8f0;
+  }
+
+  /* Textos secundários */
+  :where(.dark) .text-naf-gray-texto,
+  :where(.dark) .text-\[\#4b5563\] {
+    color: #cbd5e1;
+  }
+
+  /* Destaques em vermelho */
+  :where(.dark) .text-\[\#B32E19\],
+  :where(.dark) .text-naf-red,
+  :where(.dark) .text-\[\#CD371F\] {
+    color: #ff8a73;
+  }
+
+  /* Verde (economia, sucesso) */
+  :where(.dark) .text-\[\#15803d\] {
+    color: #4ade80;
+  }
+
+  /* Azul (Pessoa Física) */
+  :where(.dark) .text-\[\#1d4ed8\] {
+    color: #93c5fd;
+  }
+
+  /* Bordas */
+  :where(.dark) .border-gray-100,
+  :where(.dark) .border-gray-200,
+  :where(.dark) .border-gray-300,
+  :where(.dark) .border-naf-gray,
+  :where(.dark) .border-naf-gray\/20,
+  :where(.dark) .border-naf-gray\/30,
+  :where(.dark) .border-\[\#e5e7eb\] {
+    border-color: #2d4157;
+  }
+
+  /* Caixa de aviso (PDF) */
+  :where(.dark) .bg-\[\#fef3c7\] {
+    background-color: #3a2a0a;
+  }
+
+  /* Texto da caixa de aviso */
+  :where(.dark) .text-\[\#78350f\] {
+    color: #fde68a;
+  }
+
+  /* Resultado: PJ vantajosa */
+  :where(.dark) .bg-\[\#f0fdf4\],
+  :where(.dark) .bg-green-50 {
+    background-color: #12301f;
+  }
+
+  /* Resultado: PF vantajosa */
+  :where(.dark) .bg-\[\#eff6ff\],
+  :where(.dark) .bg-blue-50 {
+    background-color: #13233f;
+  }
+
+  /* Bordas dos selos */
+  :where(.dark) .border-green-200,
+  :where(.dark) .border-blue-200 {
+    border-color: #2d4157;
+  }
+
+  /* Linha do topo do relatório */
+  :where(.dark) .border-\[\#132436\] {
+    border-color: #cbd5e1;
+  }
+
+  /* Divisórias das tabelas */
+  :where(.dark) .divide-gray-100 > :not(:last-child) {
+    border-color: #2d4157;
+  }
+
+  /* Botões azuis sobre os cartões escuros ganham contorno para não sumir */
+  :where(.dark) main .bg-naf-blue,
+  :where(.dark) main .bg-\[\#132436\]:not(tr) {
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.35);
+  }
+
+  /* Campos de formulário */
+  :where(.dark) input:not([type="checkbox"]),
+  :where(.dark) select,
+  :where(.dark) textarea {
+    background-color: #0f1b29;
+    color: #f1f5f9;
+  }
+  :where(.dark) input::placeholder,
+  :where(.dark) textarea::placeholder {
+    color: #94a3b8;
+  }
+  /* Estados de passar o mouse que usavam cores claras */
+  :where(.dark) .hover\:bg-gray-100:hover,
+  :where(.dark) .hover\:bg-gray-50:hover,
+  :where(.dark) .hover\:bg-gray-50\/80:hover {
+    background-color: #24394f;
+  }
+  :where(.dark) .hover\:text-\[\#132436\]:hover {
+    color: #ffffff;
+  }
+}

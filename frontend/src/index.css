@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@theme {
+  --color-naf-red: #CD371F;
+  --color-naf-blue: #132436;
+  --color-naf-gray: #B2B2B2;
+  --color-naf-light: #EFEFEF;
+}
+
+/* Tom de cinza para textos sobre fundo claro (contraste AA, mín. 4,5:1). */
+@theme {
+  --color-naf-gray-texto: #5F5F5F;
+}
+
+/* Evita rolagem horizontal em telas a partir de 320px. */
+html,
+body {
+  overflow-x: hidden;
+}
+
+/* Indicação visível de foco para navegação pelo teclado. */
+:focus-visible {
+  outline: 3px solid #CD371F;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
