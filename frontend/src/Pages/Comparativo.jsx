@@ -3,8 +3,8 @@ import { Navigate, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import GraficoPontoEquilibrio from "../components/GraficoPontoEquilibrio";
-import { obterUltimaSimulacao } from "../services/simulacoes";
-import { moeda, nomeProfissao, pct } from "../utils/calculoTributario";
+import { useSimulacao } from "../context/SimulacaoContext";
+import { moeda, nomeRegime, pct } from "../utils/formatadores";
 
 const EMAIL_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -12,24 +12,31 @@ const EMAIL_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   IMPORTANTE: dentro de #resultado-comparativo (área que vira PDF) só usamos
   cores em hexadecimal. O html2canvas não entende as cores oklch do Tailwind 4
   (bug corrigido na versão 2026.1).
+
+  Todos os valores desta página vêm do back-end (POST /api/simulacoes ou
+  GET /api/simulacoes/:id). A página não calcula impostos: só exibe.
 */
 
+/** Tributos que entram no total (CBS/IBS podem vir apenas como informação). */
+const somados = (memoria) => memoria.filter((t) => t.somadoAoTotal !== false);
+
 /** Texto do e-mail com o resumo do comparativo. */
-function montarTextoEmail({ entrada, resultado, geradoEm }) {
-  const { pf, pj, melhorOpcao, economiaMensal } = resultado;
+function montarTextoEmail(simulacao) {
+  const { profissao, entrada, pf, pj, melhorOpcao, economiaMensal, criadaEm } = simulacao;
+  const partesPJ = somados(pj.memoriaCalculo).map((t) => `${t.tributo} ${moeda(t.valor)}`).join(" + ");
   return [
     "Comparativo Tributário PF x PJ — NAF Unichristus",
-    `Simulado em ${new Date(geradoEm).toLocaleString("pt-BR")}`,
+    `Simulado em ${new Date(criadaEm).toLocaleString("pt-BR")}`,
     "",
-    `Profissão: ${nomeProfissao(entrada.profissao)}`,
-    `Renda mensal: ${moeda(entrada.renda)}`,
-    `Custos mensais: ${moeda(entrada.custos)}`,
+    `Profissão: ${profissao.nome}`,
+    `Renda mensal: ${moeda(entrada.rendaMensal)}`,
+    `Custos mensais: ${moeda(entrada.custosMensais)}`,
     ...(pj.fatorR !== null ? [`Folha/pró-labore mensal: ${moeda(entrada.folhaMensal)}`, `Fator R: ${pct(pj.fatorR)}`] : []),
     `Anexo aplicado: Anexo ${pj.anexo}`,
     "",
     `Pessoa Física (IRPF): ${moeda(pf.total)} por mês`,
-    `Pessoa Jurídica (DAS ${moeda(pj.das)} + INSS ${moeda(pj.inss)}): ${moeda(pj.total)} por mês`,
-    melhorOpcao === "Empate"
+    `Pessoa Jurídica (${partesPJ}): ${moeda(pj.total)} por mês`,
+    melhorOpcao === "EMPATE"
       ? "Resultado: empate."
       : `Melhor opção: ${melhorOpcao === "PJ" ? "Pessoa Jurídica" : "Pessoa Física"} (economia de ${moeda(economiaMensal)} por mês).`,
     "",
@@ -37,7 +44,7 @@ function montarTextoEmail({ entrada, resultado, geradoEm }) {
   ].join("\n");
 }
 
-/** Tabela da memória de cálculo: cada tributo com base, alíquota e valor. */
+/** Tabela da memória de cálculo (vinda do back-end): cada tributo com base, alíquota e valor. */
 function MemoriaCalculo({ titulo, corTitulo, tributos, total }) {
   return (
     <div className="mb-6">
@@ -54,9 +61,10 @@ function MemoriaCalculo({ titulo, corTitulo, tributos, total }) {
         </thead>
         <tbody>
           {tributos.map((t) => (
-            <tr key={t.nome} className="border-b border-[#e5e7eb] align-top">
+            <tr key={t.tributo} className={`border-b border-[#e5e7eb] align-top ${t.somadoAoTotal === false ? "text-[#6b7280]" : ""}`}>
               <th scope="row" className="text-left p-2 font-semibold">
-                {t.nome}
+                {t.tributo}
+                {t.somadoAoTotal === false && <span className="font-normal"> (informativo)</span>}
                 <span className="sm:hidden block font-normal">Base: {moeda(t.base)}</span>
                 {t.detalhe && <span className="block font-normal text-[11px] text-[#4b5563]">{t.detalhe}</span>}
               </th>
@@ -79,10 +87,10 @@ function MemoriaCalculo({ titulo, corTitulo, tributos, total }) {
 /** Rota "/comparativo": resultado da última simulação feita na calculadora. */
 export default function Comparativo() {
   const navigate = useNavigate();
-  const simulacao = obterUltimaSimulacao();
+  const { simulacaoAtual: simulacao, emailUsuario } = useSimulacao();
   const [isVisible, setIsVisible] = useState(false);
-  const [mostrarEmail, setMostrarEmail] = useState(Boolean(simulacao?.emailUsuario));
-  const [email, setEmail] = useState(simulacao?.emailUsuario || "");
+  const [mostrarEmail, setMostrarEmail] = useState(Boolean(emailUsuario));
+  const [email, setEmail] = useState(emailUsuario || "");
   const [mensagemEnvio, setMensagemEnvio] = useState("");
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [emitidoEm, setEmitidoEm] = useState(() => new Date());
@@ -97,12 +105,16 @@ export default function Comparativo() {
     return <Navigate to="/" replace state={{ aviso: "Preencha o formulário para ver o comparativo." }} />;
   }
 
-  const { entrada, resultado, geradoEm } = simulacao;
-  const { pf, pj, melhorOpcao, economiaMensal, economiaAnual } = resultado;
+  const { profissao, entrada, pf, pj, melhorOpcao, economiaMensal, economiaAnual, criadaEm } = simulacao;
   const siglaVencedora = melhorOpcao === "PJ" ? "PJ" : "PF";
-  const maisVantajoso =
-    melhorOpcao === "PJ" ? "Pessoa Jurídica (PJ)" : melhorOpcao === "PF" ? "Pessoa Física (PF)" : "Empate entre PF e PJ";
+  const maisVantajoso = nomeRegime(melhorOpcao);
   const maior = Math.max(pf.total, pj.total, 1);
+
+  // Itens da memória de cálculo devolvida pelo back-end
+  const [irpf, redutor] = pf.memoriaCalculo;
+  const [das, inss] = pj.memoriaCalculo;
+  const partesPJ = somados(pj.memoriaCalculo);
+  const coresPJ = ["#CD371F", "var(--cor-inss, #132436)", "#d97706", "#7c3aed"];
 
   const enviarEmail = () => {
     if (!EMAIL_VALIDO.test(email.trim())) {
@@ -131,7 +143,7 @@ export default function Comparativo() {
       await html2pdf()
         .set({
           margin: 10,
-          filename: `Comparativo_Tributario_${entrada.profissao}.pdf`,
+          filename: `Comparativo_Tributario_${profissao.codigo}.pdf`,
           image: { type: "jpeg", quality: 0.98 },
           html2canvas: { scale: 2, useCORS: true, windowWidth: 1024 },
           jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
@@ -155,7 +167,7 @@ export default function Comparativo() {
         <div className={`text-center mb-8 transition-all duration-[700ms] ease-out delay-[200ms] ${isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"}`}>
           <h1 className="text-3xl font-bold text-[#132436] mb-2">Resultado do Comparativo</h1>
           <p className="text-naf-gray-texto font-medium max-w-xl mx-auto">
-            {nomeProfissao(entrada.profissao)} · Renda de {moeda(entrada.renda)} · Custos de {moeda(entrada.custos)}
+            {profissao.nome} · Renda de {moeda(entrada.rendaMensal)} · Custos de {moeda(entrada.custosMensais)}
           </p>
         </div>
 
@@ -188,7 +200,7 @@ export default function Comparativo() {
             <div className={`evitar-quebra mb-8 p-6 rounded-2xl border-2 text-center shadow-sm ${siglaVencedora === "PJ" ? "border-[#22c55e] bg-[#f0fdf4]" : "border-[#3b82f6] bg-[#eff6ff]"}`}>
               <h2 className="text-xl font-bold text-[#1f2937] mb-1">A melhor opção para você é:</h2>
               <p className={`text-3xl font-extrabold mb-2 ${siglaVencedora === "PJ" ? "text-[#15803d]" : "text-[#1d4ed8]"}`}>{maisVantajoso}</p>
-              {melhorOpcao !== "Empate" && (
+              {melhorOpcao !== "EMPATE" && (
                 <p className="text-[#374151] font-medium">
                   Atuando como {siglaVencedora}, você tem uma <span className="font-bold underline decoration-2">economia de {moeda(economiaMensal)}</span> todos os meses ({moeda(economiaAnual)} por ano).
                 </p>
@@ -198,12 +210,13 @@ export default function Comparativo() {
             <h3 className="text-center font-bold text-[#132436] mb-4 uppercase tracking-wider text-sm">Resumo Detalhado dos Cálculos</h3>
             <div className="evitar-quebra grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className={`p-5 rounded-xl border-2 shadow-md ${siglaVencedora === "PF" ? "border-[#3b82f6] bg-[#ffffff]" : "border-[#e5e7eb] bg-[#f3f4f6]"}`}>
-                <h4 className="font-bold text-xl text-[#132436] mb-4 border-b border-[#e5e7eb] pb-2 flex items-center justify-between">Pessoa Física (PF) {siglaVencedora === "PF" && melhorOpcao !== "Empate" && <span className="text-xs bg-[#eff6ff] text-[#1d4ed8] px-2 py-1 rounded-full uppercase">Recomendado</span>}</h4>
+                <h4 className="font-bold text-xl text-[#132436] mb-4 border-b border-[#e5e7eb] pb-2 flex items-center justify-between">Pessoa Física (PF) {siglaVencedora === "PF" && melhorOpcao !== "EMPATE" && <span className="text-xs bg-[#eff6ff] text-[#1d4ed8] px-2 py-1 rounded-full uppercase">Recomendado</span>}</h4>
                 <div className="space-y-3 text-sm text-[#374151]">
-                  <div className="flex justify-between gap-2"><span>Base de Cálculo:</span> <span className="font-semibold">{moeda(pf.base)}</span></div>
-                  <div className="flex justify-between gap-2"><span>Faixa IRPF:</span> <span className="font-semibold">{pf.faixa.aliquota === 0 ? "Isento" : pct(pf.faixa.aliquota, 1)}</span></div>
-                  <div className="flex justify-between gap-2"><span>Dedução Permitida:</span> <span className="font-semibold text-[#15803d]">- {moeda(pf.faixa.deducao)}</span></div>
-                  <div className="flex justify-between gap-2"><span>Redução Lei 15.270/2025:</span> <span className="font-semibold text-[#15803d]">- {moeda(pf.reducao)}</span></div>
+                  <div className="flex justify-between gap-2"><span>Base de Cálculo:</span> <span className="font-semibold">{moeda(irpf.base)}</span></div>
+                  <div className="flex justify-between gap-2"><span>Dedução usada:</span> <span className="font-semibold">{pf.deducaoUtilizada}</span></div>
+                  <div className="flex justify-between gap-2"><span>Faixa IRPF:</span> <span className="font-semibold">{irpf.aliquota === 0 ? "Isento" : pct(irpf.aliquota, 1)}</span></div>
+                  <div className="flex justify-between gap-2"><span>Parcela a Deduzir:</span> <span className="font-semibold text-[#15803d]">- {moeda(irpf.parcelaDeduzir)}</span></div>
+                  <div className="flex justify-between gap-2"><span>Redução Lei 15.270/2025:</span> <span className="font-semibold text-[#15803d]">- {moeda(Math.abs(redutor.valor))}</span></div>
                 </div>
                 <div className="mt-5 pt-3 border-t border-[#e5e7eb] flex justify-between items-end"><span className="font-bold text-[#132436]">Custo Mensal:</span><span className="text-2xl font-black text-[#B32E19]">{moeda(pf.total)}</span></div>
               </div>
@@ -215,9 +228,9 @@ export default function Comparativo() {
                     <div className="flex justify-between gap-2"><span>Fator R obtido:</span> <span className="font-semibold">{pct(pj.fatorR)}</span></div>
                   )}
                   <div className="flex justify-between gap-2"><span>Anexo aplicado:</span> <span className="font-semibold">Anexo {pj.anexo}</span></div>
-                  <div className="flex justify-between gap-2"><span>Simples ({pct(pj.aliquotaEfetiva)}):</span> <span className="font-semibold">{moeda(pj.das)}</span></div>
+                  <div className="flex justify-between gap-2"><span>Simples ({pct(das.aliquota)}):</span> <span className="font-semibold">{moeda(das.valor)}</span></div>
                   <div className="flex justify-between gap-2"><span>Pró-labore base:</span> <span className="font-semibold">{moeda(pj.proLabore)}</span></div>
-                  <div className="flex justify-between gap-2"><span>INSS Mensal (11%):</span> <span className="font-semibold">{moeda(pj.inss)}</span></div>
+                  <div className="flex justify-between gap-2"><span>INSS Mensal ({pct(inss.aliquota, 0)}):</span> <span className="font-semibold">{moeda(inss.valor)}</span></div>
                 </div>
                 {pj.fatorR !== null && (
                   <p className="mt-3 text-xs text-[#374151] bg-[#f3f4f6] rounded-lg p-2">
@@ -233,10 +246,18 @@ export default function Comparativo() {
             {/* Gráfico comparativo PF x PJ (também vai para o PDF) */}
             <div className="evitar-quebra mt-8">
               <h3 className="text-center font-bold text-[#132436] mb-4 uppercase tracking-wider text-sm">Gráfico Comparativo Mensal</h3>
-              <div role="img" aria-label={`Gráfico de barras: Pessoa Física ${moeda(pf.total)} por mês; Pessoa Jurídica ${moeda(pj.total)} por mês (DAS ${moeda(pj.das)} e INSS ${moeda(pj.inss)}).`}>
+              <div role="img" aria-label={`Gráfico de barras: Pessoa Física ${moeda(pf.total)} por mês; Pessoa Jurídica ${moeda(pj.total)} por mês (${partesPJ.map((t) => `${t.tributo} ${moeda(t.valor)}`).join(", ")}).`}>
                 {[
                   { nome: "Pessoa Física", total: pf.total, partes: [{ nome: "IRPF", valor: pf.total, cor: "#2563eb" }] },
-                  { nome: "Pessoa Jurídica", total: pj.total, partes: [{ nome: `DAS (Anexo ${pj.anexo})`, valor: pj.das, cor: "#CD371F" }, { nome: "INSS pró-labore", valor: pj.inss, cor: "var(--cor-inss, #132436)" }] },
+                  {
+                    nome: "Pessoa Jurídica",
+                    total: pj.total,
+                    partes: partesPJ.map((t, i) => ({
+                      nome: i === 0 ? `DAS (Anexo ${pj.anexo})` : i === 1 ? "INSS pró-labore" : t.tributo,
+                      valor: t.valor,
+                      cor: coresPJ[i % coresPJ.length],
+                    })),
+                  },
                 ].map((serie) => (
                   <div key={serie.nome} className="mb-4">
                     <div className="flex justify-between text-sm font-bold text-[#132436] mb-1"><span>{serie.nome}</span><span>{moeda(serie.total)}</span></div>
@@ -262,15 +283,15 @@ export default function Comparativo() {
             <div className="mt-8">
               <h3 className="text-center font-bold text-[#132436] mb-4 uppercase tracking-wider text-sm">Memória de Cálculo</h3>
               <div className="evitar-quebra">
-                <MemoriaCalculo titulo="Pessoa Física — IRPF (carnê-leão)" corTitulo="text-[#1d4ed8]" tributos={pf.tributos} total={pf.total} />
+                <MemoriaCalculo titulo="Pessoa Física — IRPF (carnê-leão)" corTitulo="text-[#1d4ed8]" tributos={pf.memoriaCalculo} total={pf.total} />
               </div>
               <div className="evitar-quebra">
-                <MemoriaCalculo titulo="Pessoa Jurídica — Simples Nacional" corTitulo="text-[#B32E19]" tributos={pj.tributos} total={pj.total} />
+                <MemoriaCalculo titulo="Pessoa Jurídica — Simples Nacional" corTitulo="text-[#B32E19]" tributos={pj.memoriaCalculo} total={pj.total} />
               </div>
             </div>
 
             <p className="text-xs text-[#4b5563] mt-2">
-              Simulação educativa: a receita bruta dos 12 meses foi estimada multiplicando o faturamento mensal por 12 (e a folha
+              Cálculo feito pelo servidor com os parâmetros tributários de {simulacao.ano}. Simulação educativa: a receita bruta dos 12 meses foi estimada multiplicando o faturamento mensal por 12 (e a folha
               mensal por 12 no Fator R). No Anexo IV, a contribuição previdenciária patronal não está incluída no DAS nem no total exibido.
             </p>
           </div>
@@ -279,7 +300,14 @@ export default function Comparativo() {
           <section aria-labelledby="titulo-equilibrio" className="px-6 md:px-8 pb-8 pt-6 border-t border-gray-200">
             <h3 id="titulo-equilibrio" className="text-center font-bold text-[#132436] mb-1 uppercase tracking-wider text-sm">Ponto de Equilíbrio</h3>
             <p className="text-center text-sm text-[#4b5563] mb-4">Projeção para outras rendas, mantendo a proporção de custos e folha da sua simulação.</p>
-            <GraficoPontoEquilibrio entrada={entrada} />
+            <GraficoPontoEquilibrio
+              entrada={{
+                profissao: profissao.codigo,
+                renda: entrada.rendaMensal,
+                custos: entrada.custosMensais,
+                folhaMensal: entrada.folhaMensal ?? 0,
+              }}
+            />
           </section>
 
           <div className="px-6 md:px-8 pb-8 pt-4 flex flex-col gap-4 border-t border-gray-200">
@@ -327,7 +355,7 @@ export default function Comparativo() {
           </div>
         </div>
 
-        <p className="text-xs text-naf-gray-texto mt-4">Simulação feita em {new Date(geradoEm).toLocaleString("pt-BR")}.</p>
+        <p className="text-xs text-naf-gray-texto mt-4">Simulação feita em {new Date(criadaEm).toLocaleString("pt-BR")} · código {simulacao.id.slice(0, 8)}.</p>
       </main>
       <Footer />
     </div>

@@ -1,23 +1,14 @@
-const express = require('express');
-const cors = require('cors');
-const authRoutes = require('./routes/authRoutes');
-const calculoRoutes = require('./routes/calculoRoutes');
+// Carrega as variáveis do arquivo .env (no Docker elas já vêm do docker-compose)
+require('dotenv').config();
 
-const app = express();
-const PORT = process.env.BACKEND_PORT || 3000;
+const app = require('./app');
 
-app.use(cors());
-app.use(express.json());
+// A porta vem de variável de ambiente (PORT; BACKEND_PORT mantida por compatibilidade)
+const PORT = process.env.PORT || process.env.BACKEND_PORT || 3000;
 
-app.use('/auth', authRoutes);
-app.use('/calculos', calculoRoutes);
-
-app.get('/', (req, res) => {
-  res.json({ 
-    status: "Sucesso",
-    message: "Backend da Calculadora NAF rodando com Express no Docker!" 
-  });
-});
+if (!process.env.DATABASE_URL) {
+  console.warn('Aviso: DATABASE_URL não definida. Copie .env.example para .env e preencha.');
+}
 
 app.listen(PORT, () => {
   console.log(`Servidor Express rodando na porta ${PORT}`);

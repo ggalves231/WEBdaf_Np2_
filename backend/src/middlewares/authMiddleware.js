@@ -1,30 +1,28 @@
 const jwt = require('jsonwebtoken');
+const AppError = require('../utils/AppError');
 
+/**
+ * Exige um token JWT válido no cabeçalho Authorization: Bearer <token>.
+ * Os erros seguem o formato padrão (são repassados ao errorHandler).
+ */
 const authMiddleware = (req, res, next) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader) {
-    return res.status(401).json({ error: "Token de acesso não fornecido." });
+    return next(new AppError(401, 'Token de acesso não fornecido.'));
   }
 
   const parts = authHeader.split(' ');
-
   if (parts.length !== 2 || parts[0] !== 'Bearer') {
-    return res.status(401).json({ error: "Token malformatado." });
+    return next(new AppError(401, 'Token malformatado.'));
   }
 
-  const token = parts[1];
-
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret');
-
+    const decoded = jwt.verify(parts[1], process.env.JWT_SECRET || 'fallback_secret');
     req.userId = decoded.id;
-
     return next();
-
-  } catch (error) {
-    console.error("Erro na validação do JWT:", error.message);
-    return res.status(401).json({ error: "Token inválido ou expirado." });
+  } catch {
+    return next(new AppError(401, 'Token inválido ou expirado.'));
   }
 };
 

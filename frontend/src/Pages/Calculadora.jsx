@@ -3,38 +3,65 @@ import { useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import Dica from "../components/Dica";
-import api from "../services/api";
-import { salvarSimulacao } from "../services/simulacoes";
-import { PROFISSOES, calcularComparativo, usaFatorR, validarEntrada } from "../utils/calculoTributario";
+import { useSimulacao } from "../context/SimulacaoContext";
+import { moeda } from "../utils/formatadores";
 
 const EMAIL_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Nomes dos campos na API (POST /api/simulacoes) → nomes dos campos do formulário
+const CAMPOS_DA_API = { profissao: "profissao", rendaMensal: "renda", custosMensais: "custos", folhaMensal: "folhaMensal" };
+
+/**
+ * Conferência rápida antes de enviar (só para orientar o usuário).
+ * As regras de verdade (limite de renda, profissão existente, Fator R...)
+ * são validadas pelo back-end, que devolve 400 com a mensagem de cada campo.
+ */
+function conferirFormulario({ profissao, renda, custos, folhaMensal, exibeFolha }) {
+  const erros = {};
+  if (!profissao) erros.profissao = "Selecione uma profissão da lista.";
+  if (renda === "" || Number(renda) <= 0) erros.renda = "Informe a renda mensal (valor maior que zero).";
+  if (custos !== "" && Number(custos) < 0) erros.custos = "Os custos não podem ser negativos.";
+  if (exibeFolha && folhaMensal === "") erros.folhaMensal = "Informe a despesa mensal com pró-labore e folha de pagamento.";
+  return erros;
+}
 
 /**
  * Rota "/": formulário da calculadora. Mantém o visual do formulário do
  * Comparativo da versão 2026.1; o resultado agora fica na rota "/comparativo".
+ * A lista de profissões e o cálculo vêm do back-end, por meio do Context.
  */
 export default function Calculadora() {
   const navigate = useNavigate();
   const location = useLocation();
   const resumoRef = useRef(null);
+  const { profissoes, carregarProfissoes, simular, envio } = useSimulacao();
   const [isVisible, setIsVisible] = useState(false);
-  const [profissao, setProfissao] = useState("psicologo");
+  const [profissao, setProfissao] = useState("");
   const [renda, setRenda] = useState("");
   const [custos, setCustos] = useState("");
   const [folhaMensal, setFolhaMensal] = useState("");
   const [enviarEmail, setEnviarEmail] = useState(false);
   const [email, setEmail] = useState("");
   const [erros, setErros] = useState({});
-  const [calculando, setCalculando] = useState(false);
+  const [erroGeral, setErroGeral] = useState("");
 
   // Aviso quando o usuário tenta abrir /comparativo sem ter simulado.
   const aviso = location.state?.aviso;
-  const exibeFolha = usaFatorR(profissao);
+  const listaProfissoes = profissoes.dados;
+  const profissaoSelecionada = listaProfissoes.find((p) => p.codigo === profissao);
+  // O campo de folha aparece só quando a profissão escolhida usa o Fator R (informado pela API).
+  const exibeFolha = Boolean(profissaoSelecionada?.usaFatorR);
+  const calculando = envio.status === "carregando";
 
   useEffect(() => {
     const timer = setTimeout(() => setIsVisible(true), 100);
     return () => clearTimeout(timer);
   }, []);
+
+  // Quando a lista chega do back-end, seleciona a primeira profissão.
+  useEffect(() => {
+    if (!profissao && listaProfissoes.length > 0) setProfissao(listaProfissoes[0].codigo);
+  }, [listaProfissoes, profissao]);
 
   const handleRendaChange = (e) => {
     setErros((atual) => {
@@ -45,44 +72,45 @@ export default function Calculadora() {
     setRenda(e.target.value);
   };
 
+  const focarResumo = () => setTimeout(() => resumoRef.current?.focus(), 0);
+
   const calcularComparativoTributario = async (e) => {
     e.preventDefault();
-    const novosErros = validarEntrada({ profissao, renda, custos, folhaMensal });
+    setErroGeral("");
+    const novosErros = conferirFormulario({ profissao, renda, custos, folhaMensal, exibeFolha });
     if (enviarEmail && !EMAIL_VALIDO.test(email.trim())) {
       novosErros.email = "Informe um e-mail válido para receber os cálculos.";
     }
     setErros(novosErros);
     if (Object.keys(novosErros).length > 0) {
-      setTimeout(() => resumoRef.current?.focus(), 0);
+      focarResumo();
       return;
     }
 
-    setCalculando(true);
-    const entrada = {
-      profissao,
-      renda: Number(renda),
-      custos: custos === "" ? 0 : Number(custos),
-      folhaMensal: exibeFolha ? Number(folhaMensal) : 0,
-    };
-    const resultado = calcularComparativo(entrada);
+    // O cálculo é feito no servidor: POST /api/simulacoes (via Context)
+    const resposta = await simular(
+      {
+        profissao,
+        rendaMensal: Number(renda),
+        custosMensais: custos === "" ? 0 : Number(custos),
+        folhaMensal: exibeFolha ? Number(folhaMensal) : undefined,
+      },
+      enviarEmail ? email.trim() : "",
+    );
 
-    // Com login, a simulação também é salva no banco (como na versão anterior).
-    if (localStorage.getItem("token")) {
-      try {
-        await api.post("/calculos", {
-          tipoProfissao: profissao,
-          faturamento: entrada.renda,
-          custos: entrada.custos,
-          folhaMensal: entrada.folhaMensal,
-        });
-      } catch (error) {
-        console.error("Erro ao salvar comparativo no banco:", error);
-      }
+    if (resposta.ok) {
+      navigate("/comparativo");
+      return;
     }
 
-    salvarSimulacao({ entrada, resultado, emailUsuario: enviarEmail ? email.trim() : "" });
-    setCalculando(false);
-    navigate("/comparativo");
+    // Erros de validação do back-end (400): mostra cada mensagem no seu campo.
+    const camposApi = Object.entries(resposta.erro.campos || {});
+    if (camposApi.length > 0) {
+      setErros(Object.fromEntries(camposApi.map(([campo, msg]) => [CAMPOS_DA_API[campo] || campo, msg])));
+    } else {
+      setErroGeral(resposta.erro.mensagem);
+    }
+    focarResumo();
   };
 
   const classeInput = (campo) =>
@@ -126,6 +154,13 @@ export default function Calculadora() {
             </p>
           )}
 
+          {erroGeral && (
+            <div ref={resumoRef} tabIndex={-1} role="alert" className="mx-6 md:mx-8 mt-6 p-4 rounded-xl border-2 border-[#CD371F] bg-white">
+              <p className="font-bold text-[#B32E19]">Não foi possível calcular agora.</p>
+              <p className="text-sm text-[#132436] mt-1">{erroGeral}</p>
+            </div>
+          )}
+
           {listaErros.length > 0 && (
             <div ref={resumoRef} tabIndex={-1} role="alert" className="mx-6 md:mx-8 mt-6 p-4 rounded-xl border-2 border-[#CD371F] bg-white">
               <p className="font-bold text-[#B32E19]">Corrija os campos abaixo:</p>
@@ -140,22 +175,38 @@ export default function Calculadora() {
           <div className="p-6 md:p-8 grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
             <div className="w-full">
               <label htmlFor="profissao" className="block mb-2 text-sm font-medium text-[#132436]">Sua Profissão</label>
+              {/* Lista carregada do back-end: GET /api/profissoes */}
               <select
                 id="profissao"
                 value={profissao}
                 onChange={(e) => setProfissao(e.target.value)}
-                className={`${classeInput("profissao")} cursor-pointer bg-white`}
+                disabled={profissoes.status === "carregando" || listaProfissoes.length === 0}
+                aria-busy={profissoes.status === "carregando"}
+                aria-invalid={erros.profissao ? true : undefined}
+                aria-describedby={descricao("profissao", profissoes.status === "erro" ? "profissao-falha" : undefined)}
+                className={`${classeInput("profissao")} cursor-pointer bg-white disabled:cursor-wait disabled:bg-gray-100`}
               >
-                {PROFISSOES.map((p) => (
-                  <option key={p.valor} value={p.valor}>{p.nome}</option>
+                {profissoes.status === "carregando" && listaProfissoes.length === 0 && <option value="">Carregando profissões...</option>}
+                {profissoes.status === "erro" && listaProfissoes.length === 0 && <option value="">Lista indisponível</option>}
+                {listaProfissoes.map((p) => (
+                  <option key={p.codigo} value={p.codigo}>{p.nome}</option>
                 ))}
               </select>
+              {profissoes.status === "erro" && (
+                <div id="profissao-falha" role="alert" className="mt-2 text-sm text-[#B32E19] font-medium">
+                  <p>{profissoes.erro?.mensagem}</p>
+                  <button type="button" onClick={carregarProfissoes} className="mt-1 underline font-bold cursor-pointer">
+                    Tentar novamente
+                  </button>
+                </div>
+              )}
+              <Erro campo="profissao" />
             </div>
 
             <div className="w-full">
               <div className="relative flex items-center gap-1 mb-2">
                 <label htmlFor="renda" className="text-sm font-medium text-[#132436]">Renda Mensal (R$)</label>
-                <Dica texto="Sua receita bruta total prevista para o mês." />
+                <Dica texto="Sua receita bruta total prevista para o mês (até R$ 15.000,00)." />
               </div>
               <input
                 id="renda"
@@ -164,6 +215,7 @@ export default function Calculadora() {
                 value={renda}
                 onChange={handleRendaChange}
                 min="0"
+                max="15000"
                 placeholder="Ex: 5000"
                 aria-required="true"
                 aria-invalid={erros.renda ? true : undefined}
@@ -217,7 +269,7 @@ export default function Calculadora() {
                 />
                 <p id="folhaMensal-ajuda" className="text-xs text-naf-gray-texto mt-1">
                   Inclua o seu pró-labore e os salários pagos. Usado no cálculo do Fator R.
-                  {Number(renda) > 0 && ` Para chegar a 28%, a folha precisa ser de pelo menos R$ ${(Number(renda) * 0.28).toFixed(2)}.`}
+                  {Number(renda) > 0 && ` Para chegar a 28%, a folha precisa ser de pelo menos ${moeda(Number(renda) * 0.28)}.`}
                 </p>
                 <Erro campo="folhaMensal" />
               </div>
@@ -261,10 +313,11 @@ export default function Calculadora() {
           <div className="px-6 md:px-8 pb-8">
             <button
               type="submit"
-              disabled={calculando}
-              className="w-full bg-[#CD371F] text-white font-bold py-4 rounded-xl hover:bg-[#a62b18] hover:scale-[1.01] transition-all duration-[400ms] ease-out shadow-md text-lg cursor-pointer"
+              disabled={calculando || listaProfissoes.length === 0}
+              aria-busy={calculando}
+              className="w-full bg-[#CD371F] text-white font-bold py-4 rounded-xl hover:bg-[#a62b18] hover:scale-[1.01] transition-all duration-[400ms] ease-out shadow-md text-lg cursor-pointer disabled:opacity-70 disabled:cursor-wait"
             >
-              {calculando ? "Analisando..." : "Analisar Vantagem Tributária"}
+              {calculando ? "Calculando no servidor..." : "Analisar Vantagem Tributária"}
             </button>
           </div>
         </form>

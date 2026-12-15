@@ -49,7 +49,7 @@ export default function Cadastro() {
       navigate("/login");
 
     } catch (error) {
-      const mensagemErro = error.response?.data?.error || "Erro ao conectar com o servidor.";
+      const mensagemErro = error.response?.data?.erro?.mensagem || "Erro ao conectar com o servidor.";
       alert(mensagemErro);
     }
   };

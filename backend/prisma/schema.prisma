@@ -7,13 +7,116 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// ---------------------------------------------------------------------------
+// Sprint 2026.2 — modelos exigidos pela seção 2.5 do edital
+// ---------------------------------------------------------------------------
+
+/// Profissões atendidas pela calculadora (carregadas pelo seed).
+model Profissao {
+  id          Int      @id @default(autoincrement())
+  /// Identificador usado pela API e pelo front-end (ex.: "medico").
+  codigo      String   @unique
+  nome        String
+  /// true = o anexo do Simples (III ou V) é definido pelo Fator R.
+  usaFatorR   Boolean  @default(false)
+  /// Anexo fixo quando a profissão não usa Fator R (ex.: "IV" para advogado).
+  anexoPadrao String?
+  ativo       Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  parametros ParametroTributario[]
+  simulacoes Simulacao[]
+
+  @@map("profissoes")
+}
+
+/// Faixas, alíquotas e valores usados nos cálculos, separados por ano.
+/// Para mudar uma alíquota basta atualizar a linha no banco (sem mexer no código).
+///
+/// Cada linha pertence a um "grupo":
+///   IRPF_TABELA        faixas da tabela progressiva mensal (limite, aliquota, deducao)
+///   IRPF_REDUTOR       redutor da Lei 15.270/2025 (valor / aliquota)
+///   IRPF_DEDUCOES      desconto simplificado e dedução por dependente (valor)
+///   SIMPLES_ANEXO_III, SIMPLES_ANEXO_IV, SIMPLES_ANEXO_V
+///                      faixas do Simples Nacional sobre a RBT12 (limite, aliquota, deducao)
+///   FATOR_R            limite para Anexo III (aliquota = 0.28)
+///   INSS               alíquota sobre o pró-labore e salário mínimo
+///   CBS_IBS            alíquotas de transição da LC 214/2025
+///   PRO_LABORE         percentual estimado do pró-labore (por profissão, quando houver)
+///   LIMITES            limites de entrada da calculadora (renda máxima)
+model ParametroTributario {
+  id          Int      @id @default(autoincrement())
+  ano         Int
+  /// "PF", "PJ" ou "GERAL"
+  regime      String
+  grupo       String
+  /// Nome do parâmetro dentro do grupo (ex.: "faixa_1", "aliquota_cbs").
+  chave       String
+  /// Ordem de aplicação das faixas (1, 2, 3...).
+  ordem       Int      @default(0)
+  /// Limite superior da faixa (null = sem limite).
+  limite      Float?
+  /// Alíquota em fração decimal (0.275 = 27,5%).
+  aliquota    Float?
+  /// Parcela a deduzir da faixa.
+  deducao     Float?
+  /// Valor fixo (ex.: salário mínimo, desconto simplificado).
+  valor       Float?
+  descricao   String?
+  /// Preenchido quando o parâmetro vale só para uma profissão.
+  profissaoId Int?
+  profissao   Profissao? @relation(fields: [profissaoId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([ano, grupo, chave])
+  @@index([ano, regime])
+  @@map("parametros_tributarios")
+}
+
+/// Simulações feitas na calculadora (histórico).
+model Simulacao {
+  id             String    @id @default(uuid())
+  profissaoId    Int
+  profissao      Profissao @relation(fields: [profissaoId], references: [id])
+  /// Ano dos parâmetros usados no cálculo.
+  ano            Int
+  rendaMensal    Float
+  custosMensais  Float     @default(0)
+  /// Folha de pagamento/pró-labore (só para profissões com Fator R).
+  folhaMensal    Float?
+  fatorR         Float?
+  anexo          String?
+  totalPF        Float
+  totalPJ        Float
+  /// "PF", "PJ" ou "EMPATE"
+  melhorOpcao    String
+  economiaMensal Float
+  /// Comparativo completo devolvido pela API, com a memória de cálculo.
+  resultado      Json
+  /// Preenchido quando a simulação foi feita por usuário logado (opcional).
+  userId         String?
+  user           User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt      DateTime  @default(now())
+
+  @@index([profissaoId])
+  @@index([createdAt])
+  @@map("simulacoes")
+}
+
+// ---------------------------------------------------------------------------
+// Modelos da versão 2026.1 (mantidos para preservar login e histórico antigo)
+// ---------------------------------------------------------------------------
+
 model User {
-  id        String     @id @default(uuid())
-  name      String
-  email     String     @unique
-  password  String
-  createdAt DateTime   @default(now())
-  calculos  Calculo[]
+  id         String      @id @default(uuid())
+  name       String
+  email      String      @unique
+  password   String
+  createdAt  DateTime    @default(now())
+  calculos   Calculo[]
+  simulacoes Simulacao[]
 
   @@map("users")
 }

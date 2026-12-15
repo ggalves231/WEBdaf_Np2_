@@ -50,7 +50,7 @@ export default function Login() {
       navigate("/Home");
 
     } catch (error) {
-      const mensagemErro = error.response?.data?.error || "Erro ao conectar ao servidor.";
+      const mensagemErro = error.response?.data?.erro?.mensagem || "Erro ao conectar ao servidor.";
       alert(mensagemErro);
     }
   };
